@@ -100,7 +100,8 @@ export async function editStudent(id: string, _: FormState, fd: FormData): Promi
     return fail(e);
   }
   refresh();
-  return { ok: "Saved." };
+  // Shown at the top: the details section may close when the page refreshes.
+  redirect(`/students/${id}?saved=details`);
 }
 
 export async function setActive(id: string, active: boolean) {

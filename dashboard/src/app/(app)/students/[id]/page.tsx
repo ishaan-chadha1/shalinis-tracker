@@ -17,9 +17,10 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 }
 
 export default async function Student({ params, searchParams }: {
-  params: Promise<{ id: string }>; searchParams: Promise<{ added?: string; warning?: string }>;
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ added?: string; warning?: string; saved?: string }>;
 }) {
-  const [{ id }, { added, warning }] = await Promise.all([params, searchParams]);
+  const [{ id }, { added, warning, saved }] = await Promise.all([params, searchParams]);
   const [s, all] = await Promise.all([
     load<StudentDetail>(`/students/${id}`), load<StudentRow[]>("/students"),
   ]);
@@ -45,6 +46,7 @@ export default async function Student({ params, searchParams }: {
         </div>
       </div>
       {added && <p className="notice ok" role="status">✅ {s.name} saved.</p>}
+      {saved === "details" && <p className="notice ok" role="status">✅ Details saved.</p>}
       {warning && <p className="notice warn">{warning}</p>}
 
       <div className="grid-stats">
