@@ -23,5 +23,21 @@ def poll() -> None:
                 logging.exception("update failed")
 
 
+def set_login() -> None:
+    """Create or change the dashboard login. You type the password; it is never echoed."""
+    import getpass
+
+    from app import auth
+    from app.db import session
+
+    username = input("Username: ").strip()
+    pw = getpass.getpass("Password (8+ characters): ")
+    if pw != getpass.getpass("Same password again: "):
+        sys.exit("The two passwords differ. Nothing changed.")
+    with session() as s:
+        auth.set_login(s, username, pw)
+    print(f"Saved. Sign in to the dashboard as {username.lower()}.")
+
+
 if __name__ == "__main__":
-    {"poll": poll}[sys.argv[1] if len(sys.argv) > 1 else "poll"]()
+    {"poll": poll, "set-login": set_login}[sys.argv[1] if len(sys.argv) > 1 else "poll"]()

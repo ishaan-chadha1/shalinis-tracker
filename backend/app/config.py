@@ -2,13 +2,17 @@
 Secrets only ever come from here: never from code or the repository."""
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
+    # The repo's own .env, wherever the server is started from (Render sets real env vars).
+    model_config = SettingsConfigDict(
+        env_file=Path(__file__).resolve().parents[2] / ".env", extra="ignore"
+    )
 
     database_url: str = Field(default="sqlite:///./local.db", validation_alias="DATABASE_URL")
     telegram_bot_token: SecretStr | None = Field(

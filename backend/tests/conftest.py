@@ -10,6 +10,7 @@ os.environ.update(
     HMAC_KEY=base64.b64encode(b"h" * 32).decode(),
     TUTOR_TELEGRAM_ID="111",
     TELEGRAM_BOT_TOKEN="test",
+    SESSION_SECRET=base64.b64encode(b"s" * 32).decode(),
 )
 
 from app import models  # noqa: F401
