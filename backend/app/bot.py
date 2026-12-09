@@ -1,23 +1,29 @@
 """The Telegram bot. Only the tutor's Telegram account(s) may use it; replies in English.
 
-Step 1: /add (a student, question by question), /students, /s <name> (a student's card).
-Voice notes arrive here too; reading them is step 2."""
+/add (a student, question by question), /students, /s <name> (a student's card), and class
+notes: a voice note (or a typed one) → a draft of attendance, marks and next class → ✅ Save
+or ✏️ Fix (typed or spoken)."""
 
 import html
+import logging
+import uuid
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Engine
 
-from app import pii, students
+from app import notes, pii, students
 from app.config import get_settings
 from app.db import session
 from app.models import BotState, Student, VoiceNote
 
+log = logging.getLogger("tracker")
+
 HELP = (
     "<b>Shalini's Tracker</b>\n\n"
-    "🎙 After a class, send a voice note: who came, who was absent, any test marks, "
-    "and when the next class is.\n\n"
+    "🎙 After a class, send a voice note (Hindi or English): who came, who was absent, any "
+    "test marks, and when the next class is. I'll show you what I understood to ✅ Save or "
+    "✏️ Fix. You can also type it.\n\n"
     "/add: add a student\n"
     "/students: everyone\n"
     "/s name: one student (e.g. <code>/s Riya</code>)\n"
@@ -57,7 +63,7 @@ class Bot:
             user, chat = cb["from"], cb["message"]["chat"]
             if not self._allowed(user, chat):
                 return
-            self._tap(str(chat["id"]), cb["data"], cb["id"])
+            self._tap(str(chat["id"]), cb["data"], cb["id"], cb["message"].get("message_id"))
             return
         msg = update.get("message")
         if not msg:
@@ -67,7 +73,7 @@ class Bot:
             return
         chat_id = str(chat["id"])
         if voice := (msg.get("voice") or msg.get("audio")):
-            self._voice(chat_id, voice["file_id"])
+            self._voice(chat_id, voice["file_id"], voice.get("mime_type") or "audio/ogg")
         elif text := (msg.get("text") or "").strip():
             self._text(chat_id, text)
 
@@ -117,10 +123,15 @@ class Bot:
         else:
             with session(self.engine) as s:
                 step = self._state(s, chat_id).step
+                named = students.find(s, text) if len(text.split()) <= 3 else []
             if step.startswith("add:"):
                 self._add_answer(chat_id, text)
-            else:
+            elif step.startswith("fix:"):
+                self._fix(chat_id, step.removeprefix("fix:"), typed=text)
+            elif named or len(text.split()) < 3:
                 self._lookup(chat_id, text, quiet=True)
+            else:
+                self._note(chat_id, typed=text)
 
     def _clear(self, chat_id: str) -> None:
         with session(self.engine) as s:
@@ -237,9 +248,11 @@ class Bot:
         )
 
     # ----- buttons ----------------------------------------------------------------------
-    def _tap(self, chat_id: str, data: str, callback_id: str) -> None:
+    def _tap(self, chat_id: str, data: str, callback_id: str, message_id: int | None = None):
         self.tg.answer(callback_id)
-        if data == "add:skip":
+        if data.startswith("vn:"):
+            self._note_tap(chat_id, data, message_id)
+        elif data == "add:skip":
             with session(self.engine) as s:
                 key = self._state(s, chat_id).step.removeprefix("add:")
             if any(k == key and skip for k, _, skip in ADD_STEPS):
@@ -321,9 +334,9 @@ class Bot:
             lines.append(
                 "<b>Marks</b>: "
                 + "; ".join(
-                    f"{m.score:g}/{m.out_of:g}"
+                    f"{float(m.score):g}/{float(m.out_of):g}"
                     + (f" {e(m.label)}" if m.label else "")
-                    + f" ({m.taken_on:%d %b})"
+                    + f" ({m.taken_on:%-d %b})"
                     for m in c.marks
                 )
             )
@@ -336,15 +349,167 @@ class Bot:
         )
         lines.append(f"<b>Fees</b>: {rupees(st.fee_per_class)} per class · {status}")
         if c.next_class:
-            lines.append(f"<b>Next class</b>: {c.next_class.astimezone(tz):%a %d %b, %-I:%M %p}")
+            at = c.next_class
+            if at.tzinfo is None:  # some databases hand back UTC without the zone
+                at = at.replace(tzinfo=UTC)
+            at = at.astimezone(tz)
+            when = f"{at:%a %-d %b}"
+            if (at.hour, at.minute) != (0, 0):  # a time was given
+                when += f", {at:%-I:%M %p}"
+            lines.append(f"<b>Next class</b>: {when}")
         return "\n".join(lines)
 
-    # ----- voice ------------------------------------------------------------------------
-    def _voice(self, chat_id: str, file_id: str) -> None:
+    # ----- class notes ----------------------------------------------------------------
+    def _voice(self, chat_id: str, file_id: str, mime: str) -> None:
         with session(self.engine) as s:
-            s.add(VoiceNote(telegram_file_id=file_id, status="received"))
-        self.tg.send(
-            chat_id,
-            "🎙 Got your voice note and saved it. Reading voice notes is coming "
-            "in the next update; I'll go back and read this one then.",
-        )
+            step = self._state(s, chat_id).step
+        if step.startswith("fix:"):
+            self._fix(chat_id, step.removeprefix("fix:"), file_id=file_id, mime=mime)
+        else:
+            if step.startswith("add:"):
+                self._clear(chat_id)
+                self.tg.send(chat_id, "(I've stopped adding the student; /add to start again.)")
+            self._note(chat_id, file_id=file_id, mime=mime)
+
+    def _note(
+        self,
+        chat_id: str,
+        *,
+        file_id: str | None = None,
+        mime: str = "audio/ogg",
+        typed: str | None = None,
+    ) -> None:
+        self.tg.send(chat_id, "🎙 Listening…" if file_id else "✍️ Reading…")
+        self.tg.typing(chat_id)
+        with session(self.engine) as s:
+            note = VoiceNote(
+                telegram_file_id=file_id or "typed", status="received", transcript=typed
+            )
+            s.add(note)
+            s.flush()
+            note_id = note.id
+        try:
+            audio = self.tg.download(file_id) if file_id else None
+            with session(self.engine) as s:
+                draft = notes.from_note(s, audio=audio, mime=mime, typed=typed)
+                note = s.get(VoiceNote, note_id)
+                note.transcript, note.status = draft.transcript, "draft"
+                note.understood = {**draft.to_json(), "fixes": []}
+                text, buttons = notes.summary(s, draft), notes.buttons(s, note_id, draft)
+        except Exception:
+            log.exception("could not read note %s", note_id)
+            with session(self.engine) as s:
+                s.get(VoiceNote, note_id).status = "failed"
+            self.tg.send(chat_id, "Sorry, I couldn't read that one. Please try again in a minute.")
+            return
+        self.tg.send(chat_id, text, buttons)
+
+    def _load(self, s, key: str) -> tuple[VoiceNote | None, notes.Draft | None]:
+        try:
+            note = s.get(VoiceNote, uuid.UUID(hex=key))
+        except ValueError:
+            return None, None
+        if note is None or note.status != "draft" or not note.understood:
+            return note, None
+        return note, notes.Draft.from_json(note.understood)
+
+    def _keep(self, note: VoiceNote, draft: notes.Draft) -> None:
+        note.understood = {**draft.to_json(), "fixes": (note.understood or {}).get("fixes", [])}
+
+    def _note_tap(self, chat_id: str, data: str, message_id: int | None) -> None:
+        _, key, action = data.split(":", 2)
+        with session(self.engine) as s:
+            note, draft = self._load(s, key)
+            if draft is None:
+                done = {"saved": "already saved", "discarded": "discarded"}
+                state = done.get(note.status if note else "", "already handled")
+                self.tg.send(chat_id, f"That note was {state}.")
+                return
+            if action == "save":
+                if not draft.ready:
+                    self.tg.send(chat_id, "There's still a question to answer first.")
+                    return
+                counts = notes.save(s, note, draft)
+                note.status = "saved"
+                final = notes.summary(s, draft)
+            elif action == "drop":
+                note.status = "discarded"
+                final = notes.summary(s, draft)
+            elif action == "fix":
+                self._set(s, chat_id, f"fix:{key}", {})
+                self.tg.send(
+                    chat_id,
+                    "What should I change? Type it or send a voice note, e.g. "
+                    "<i>Kabir was present</i> or <i>Riya got 20, not 18</i>.\n/cancel to "
+                    "leave it as it is.",
+                )
+                return
+            else:
+                if action.startswith("p"):  # picked a student for an unclear name
+                    i, j = (int(x) for x in action[1:].split("."))
+                    p = draft.people[i]
+                    p.student_id, p.choices = p.choices[j], []
+                elif action.startswith("k"):
+                    draft.people[int(action[1:])].skipped = True
+                elif action == "re":
+                    for p in draft.people:
+                        if p.unclear:
+                            found = students.find(s, p.said)
+                            if len(found) == 1:
+                                p.student_id, p.choices = str(found[0].id), []
+                            else:
+                                p.choices = [str(x.id) for x in found]
+                self._keep(note, draft)
+                text, buttons = notes.summary(s, draft), notes.buttons(s, note.id, draft)
+                if message_id:
+                    self.tg.edit(chat_id, message_id, text, buttons)
+                else:
+                    self.tg.send(chat_id, text, buttons)
+                return
+        if message_id:
+            self.tg.edit(chat_id, message_id, final)
+        if action == "drop":
+            self.tg.send(chat_id, "🗑 Discarded. Nothing was saved.")
+            return
+        parts = [f"{counts['present']} present", f"{counts['absent']} absent"]
+        if counts["marks"]:
+            parts.append(f"{counts['marks']} mark{'s' if counts['marks'] != 1 else ''}")
+        if counts["next"]:
+            parts.append(f"next class for {counts['next']}")
+        self.tg.send(chat_id, "✅ Saved: " + ", ".join(parts) + ".")
+
+    def _fix(
+        self,
+        chat_id: str,
+        key: str,
+        *,
+        typed: str | None = None,
+        file_id: str | None = None,
+        mime: str = "audio/ogg",
+    ) -> None:
+        self.tg.typing(chat_id)
+        try:
+            audio = self.tg.download(file_id) if file_id else None
+            with session(self.engine) as s:
+                note, draft = self._load(s, key)
+                self._set(s, chat_id, "idle", {})
+                if draft is None:
+                    self.tg.send(chat_id, "That note was already handled.")
+                    return
+                before = draft.to_json()
+                new = notes.apply_fix(s, draft, audio=audio, mime=mime, typed=typed)
+                fixes = [
+                    *(note.understood or {}).get("fixes", []),
+                    {
+                        "before": before,
+                        "said": typed or f"voice:{file_id}",
+                        "at": datetime.now(UTC).isoformat(),
+                    },
+                ]
+                note.understood = {**new.to_json(), "fixes": fixes}
+                text, buttons = notes.summary(s, new), notes.buttons(s, note.id, new)
+        except Exception:
+            log.exception("could not apply fix to %s", key)
+            self.tg.send(chat_id, "Sorry, I couldn't apply that. Tap ✏️ Fix to try again.")
+            return
+        self.tg.send(chat_id, "Updated:\n\n" + text, buttons)

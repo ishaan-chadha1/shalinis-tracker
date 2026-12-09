@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     )
     tutor_telegram_id: str = Field(default="", validation_alias="TUTOR_TELEGRAM_ID")
     gemini_api_key: SecretStr | None = Field(default=None, validation_alias="GEMINI_API_KEY")
+    gemini_model: str = Field(default="gemini-3.8-flash", validation_alias="GEMINI_MODEL")
     pii_key: SecretStr | None = Field(default=None, validation_alias="PII_KEY")
     hmac_key: SecretStr | None = Field(default=None, validation_alias="HMAC_KEY")
     session_secret: SecretStr | None = Field(default=None, validation_alias="SESSION_SECRET")
