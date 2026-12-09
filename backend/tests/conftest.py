@@ -1,0 +1,52 @@
+import base64
+import os
+
+import pytest
+from sqlalchemy import create_engine
+
+os.environ.update(
+    DATABASE_URL="sqlite://",
+    PII_KEY=base64.b64encode(b"k" * 32).decode(),
+    HMAC_KEY=base64.b64encode(b"h" * 32).decode(),
+    TUTOR_TELEGRAM_ID="111",
+    TELEGRAM_BOT_TOKEN="test",
+)
+
+from app import models  # noqa: F401
+from app.bot import Bot
+from app.config import get_settings
+from app.db import Base
+from app.telegram import FakeTelegram
+
+get_settings.cache_clear()
+
+
+@pytest.fixture
+def engine(tmp_path):
+    eng = create_engine(f"sqlite:///{tmp_path / 't.db'}")
+    Base.metadata.create_all(eng)
+    return eng
+
+
+@pytest.fixture
+def bot(engine):
+    return Bot(FakeTelegram(), engine)
+
+
+def say(bot, text, user=111):
+    bot.handle(
+        {"message": {"from": {"id": user}, "chat": {"id": user, "type": "private"}, "text": text}}
+    )
+
+
+def tap(bot, data, user=111):
+    bot.handle(
+        {
+            "callback_query": {
+                "id": "c",
+                "from": {"id": user},
+                "data": data,
+                "message": {"chat": {"id": user, "type": "private"}},
+            }
+        }
+    )

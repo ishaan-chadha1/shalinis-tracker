@@ -1,0 +1,38 @@
+"""Settings from the environment (a .env file locally, the Render dashboard in production).
+Secrets only ever come from here: never from code or the repository."""
+
+from functools import lru_cache
+
+from pydantic import AliasChoices, Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
+
+    database_url: str = Field(default="sqlite:///./local.db", validation_alias="DATABASE_URL")
+    telegram_bot_token: SecretStr | None = Field(
+        default=None, validation_alias="TELEGRAM_BOT_TOKEN"
+    )
+    telegram_webhook_secret: SecretStr | None = Field(
+        default=None, validation_alias="TELEGRAM_WEBHOOK_SECRET"
+    )
+    tutor_telegram_id: str = Field(default="", validation_alias="TUTOR_TELEGRAM_ID")
+    gemini_api_key: SecretStr | None = Field(default=None, validation_alias="GEMINI_API_KEY")
+    pii_key: SecretStr | None = Field(default=None, validation_alias="PII_KEY")
+    hmac_key: SecretStr | None = Field(default=None, validation_alias="HMAC_KEY")
+    session_secret: SecretStr | None = Field(default=None, validation_alias="SESSION_SECRET")
+    public_base_url: str | None = Field(
+        default=None, validation_alias=AliasChoices("PUBLIC_BASE_URL", "RENDER_EXTERNAL_URL")
+    )
+    timezone: str = Field(default="Asia/Kolkata", validation_alias="TIMEZONE")
+
+    @property
+    def tutors(self) -> set[str]:
+        """Telegram user ids allowed to use the bot (comma-separated)."""
+        return {x.strip() for x in self.tutor_telegram_id.split(",") if x.strip()}
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
