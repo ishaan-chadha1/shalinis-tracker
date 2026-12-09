@@ -349,7 +349,10 @@ class Bot:
         )
         lines.append(f"<b>Fees</b>: {rupees(st.fee_per_class)} per class · {status}")
         if c.next_class:
-            at = c.next_class.astimezone(tz)
+            at = c.next_class
+            if at.tzinfo is None:  # some databases hand back UTC without the zone
+                at = at.replace(tzinfo=UTC)
+            at = at.astimezone(tz)
             when = f"{at:%a %-d %b}"
             if (at.hour, at.minute) != (0, 0):  # a time was given
                 when += f", {at:%-I:%M %p}"

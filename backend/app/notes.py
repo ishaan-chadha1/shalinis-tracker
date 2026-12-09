@@ -8,7 +8,7 @@ import contextlib
 import json
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -361,6 +361,7 @@ def save(s: Session, note: VoiceNote, draft: Draft) -> dict[str, int]:
                 at = time.fromisoformat(p.next_time) if p.next_time else time(0, 0)
             except ValueError:
                 at = time(0, 0)
-            s.add(NextClass(student_id=sid, at=datetime.combine(day, at, tz), note_id=note.id))
+            when = datetime.combine(day, at, tz).astimezone(UTC)  # stored in UTC, shown in IST
+            s.add(NextClass(student_id=sid, at=when, note_id=note.id))
             counts["next"] += 1
     return counts
