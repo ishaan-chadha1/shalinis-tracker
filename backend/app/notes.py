@@ -18,7 +18,7 @@ from app import students
 from app.config import get_settings
 from app.models import Attendance, Lesson, Mark, NextClass, Student, VoiceNote
 
-PROMPT_VERSION = "note-v1"
+PROMPT_VERSION = "note-v2"
 
 SCHEMA = {
     "type": "OBJECT",
@@ -37,6 +37,7 @@ SCHEMA = {
                     "test_name": {"type": "STRING", "nullable": True},
                     "next_class_date": {"type": "STRING", "nullable": True},
                     "next_class_time": {"type": "STRING", "nullable": True},
+                    "paid_amount": {"type": "INTEGER", "nullable": True},
                 },
                 "required": ["name", "attendance"],
             },
@@ -90,6 +91,8 @@ From her note, return:
   - next_class_date (YYYY-MM-DD) and next_class_time (HH:MM, 24-hour) if she says when the
     next class is. "Next class Thursday 5 baje" for everyone who came: give it to each student
     who was present. Leave null if not said.
+  - paid_amount: rupees, if she says the student (or parent) paid fees ("Riya ki fees mil gayi,
+    2000"). Leave null if no amount is said; never work one out.
 Only include what she actually said."""
 
 
@@ -116,6 +119,7 @@ class Person:
     test: str | None = None
     next_date: str | None = None
     next_time: str | None = None
+    paid: int | None = None
     student_id: str | None = None
     choices: list[str] = field(default_factory=list)  # student ids, when the name fits several
     skipped: bool = False
@@ -182,6 +186,7 @@ def build(s: Session, answer: dict, transcript: str | None = None) -> Draft:
             said=said, attendance=raw.get("attendance") or "not_said",
             score=raw.get("score"), out_of=raw.get("out_of"), test=raw.get("test_name"),
             next_date=raw.get("next_class_date"), next_time=raw.get("next_class_time"),
+            paid=raw.get("paid_amount") if (raw.get("paid_amount") or 0) > 0 else None,
         )  # fmt: skip
         found = students.find(s, said)
         if len(found) == 1:
@@ -190,7 +195,7 @@ def build(s: Session, answer: dict, transcript: str | None = None) -> Draft:
             p.choices = [str(x.id) for x in found]
         if p.student_id and p.student_id in by_student:  # the same student twice: merge
             q = by_student[p.student_id]
-            for k in ("score", "out_of", "test", "next_date", "next_time"):
+            for k in ("score", "out_of", "test", "next_date", "next_time", "paid"):
                 setattr(q, k, getattr(q, k) or getattr(p, k))
             if p.attendance != "not_said":
                 q.attendance = p.attendance
@@ -223,7 +228,7 @@ def apply_fix(s: Session, draft: Draft, *, audio: bytes | None = None, mime: str
         "students": [
             {"name": _name(s, p), "attendance": p.attendance, "score": p.score,
              "out_of": p.out_of, "test_name": p.test, "next_class_date": p.next_date,
-             "next_class_time": p.next_time}
+             "next_class_time": p.next_time, "paid_amount": p.paid}
             for p in draft.live
         ],
     }  # fmt: skip
@@ -274,6 +279,9 @@ def summary(s: Session, draft: Draft) -> str:
         out_of = f"/{p.out_of:g}" if p.out_of else " out of ?"
         lines.append(f"📝 {e(_name(s, p))}: {p.score:g}{out_of}" + (f" ({e(p.test)})" if p.test
                      else ""))  # fmt: skip
+    for p in live:
+        if p.paid and not p.unclear:
+            lines.append(f"💰 {e(_name(s, p))} paid ₹{p.paid:,}")
     nexts: dict[str, list[str]] = {}
     for p in live:
         if not p.unclear and (w := _when(p.next_date, p.next_time)):
@@ -293,8 +301,12 @@ def summary(s: Session, draft: Draft) -> str:
         elif p.needs_out_of:
             lines.append(f"\n❓ {e(_name(s, p))} got {p.score:g} out of what? Tap ✏️ Fix and "
                          "tell me.")  # fmt: skip
-    if not any(p.attendance != "not_said" or p.score is not None or p.next_date for p in live):
-        lines.append("\nI didn't hear any attendance, marks or next class. Tap ✏️ Fix to tell me.")
+    if not any(
+        p.attendance != "not_said" or p.score is not None or p.next_date or p.paid for p in live
+    ):
+        lines.append(
+            "\nI didn't hear any attendance, marks, payments or next class. Tap ✏️ Fix to tell me."
+        )
     if draft.transcript:
         lines.append(f"\n<blockquote expandable>🎙 {e(draft.transcript)}</blockquote>")
     return "\n".join(lines)
@@ -337,7 +349,7 @@ def save(s: Session, note: VoiceNote, draft: Draft) -> dict[str, int]:
     held = date.fromisoformat(draft.held_on)
     tz = ZoneInfo(get_settings().timezone)
     live = [p for p in draft.live if p.student_id]
-    counts = {"present": 0, "absent": 0, "marks": 0, "next": 0}
+    counts = {"present": 0, "absent": 0, "marks": 0, "next": 0, "paid": 0}
     if any(p.attendance in ("present", "absent") for p in live):
         lesson = Lesson(held_on=held, note_id=note.id)
         s.add(lesson)
@@ -355,6 +367,11 @@ def save(s: Session, note: VoiceNote, draft: Draft) -> dict[str, int]:
             s.add(Mark(student_id=sid, taken_on=held, score=p.score, out_of=p.out_of,
                        label=p.test, note_id=note.id, cancelled=False))  # fmt: skip
             counts["marks"] += 1
+        if p.paid:
+            from app import fees
+
+            fees.record(s, sid, p.paid, held, note.id)
+            counts["paid"] += p.paid
         if p.next_date:
             day = _date(p.next_date, held + timedelta(days=1))
             try:

@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import Engine
 
-from app import notes, pii, students
+from app import drafts, fees, notes, pii, students
 from app.config import get_settings
 from app.db import session
 from app.models import BotState, Student, VoiceNote
@@ -26,7 +26,9 @@ HELP = (
     "✏️ Fix. You can also type it.\n\n"
     "/add: add a student\n"
     "/students: everyone\n"
-    "/s name: one student (e.g. <code>/s Riya</code>)\n"
+    "/s name: one student, with WhatsApp drafts for the parent (e.g. <code>/s Riya</code>)\n"
+    "/paid name amount: record fees (e.g. <code>/paid Riya 2000</code>)\n"
+    "/fees: who owes what\n"
     "/cancel: stop what you're doing"
 )
 
@@ -118,6 +120,12 @@ class Bot:
         elif cmd == "/s":
             self._clear(chat_id)
             self._lookup(chat_id, arg)
+        elif cmd == "/paid":
+            self._clear(chat_id)
+            self._paid_command(chat_id, arg)
+        elif cmd == "/fees":
+            self._clear(chat_id)
+            self._fees(chat_id)
         elif cmd.startswith("/"):
             self.tg.send(chat_id, "I don't know that one.\n\n" + HELP)
         else:
@@ -128,6 +136,8 @@ class Bot:
                 self._add_answer(chat_id, text)
             elif step.startswith("fix:"):
                 self._fix(chat_id, step.removeprefix("fix:"), typed=text)
+            elif step.startswith("payamt:"):
+                self._pay_amount(chat_id, step.removeprefix("payamt:"), text)
             elif named or len(text.split()) < 3:
                 self._lookup(chat_id, text, quiet=True)
             else:
@@ -252,6 +262,8 @@ class Bot:
         self.tg.answer(callback_id)
         if data.startswith("vn:"):
             self._note_tap(chat_id, data, message_id)
+        elif data.startswith(("pr:", "pp:", "ps:")) or data == "pay:cancel":
+            self._pay_tap(chat_id, data, message_id)
         elif data == "add:skip":
             with session(self.engine) as s:
                 key = self._state(s, chat_id).step.removeprefix("add:")
@@ -315,7 +327,17 @@ class Bot:
             if st is None:
                 self.tg.send(chat_id, "I couldn't find that student.")
                 return
-            self.tg.send(chat_id, self.card_text(s, st))
+            text, buttons = self.card_text(s, st), self.card_buttons(s, st)
+        self.tg.send(chat_id, text, buttons)
+
+    def card_buttons(self, s, st: Student) -> list[list[tuple[str, str]]]:
+        rows: list[list[tuple[str, str]]] = []
+        phone = students.phone(st)
+        if phone:
+            msgs = [(label, drafts.link(phone, text)) for label, text in drafts.texts(s, st)]
+            rows += [msgs[i : i + 2] for i in range(0, len(msgs), 2)]
+        rows.append([("💰 Record payment", f"pr:{st.id.hex}")])
+        return rows
 
     def card_text(self, s, st: Student) -> str:
         c = students.card(s, st)
@@ -358,6 +380,110 @@ class Bot:
                 when += f", {at:%-I:%M %p}"
             lines.append(f"<b>Next class</b>: {when}")
         return "\n".join(lines)
+
+    # ----- fees -----------------------------------------------------------------------
+    def _fees(self, chat_id: str) -> None:
+        with session(self.engine) as s:
+            owed = fees.dues(s)
+            if not owed:
+                self.tg.send(chat_id, "💰 Nobody owes anything right now.")
+                return
+            total = sum(d.amount for d in owed)
+            lines = [
+                f"💰 <b>{rupees(total)} due</b> from {len(owed)} "
+                f"student{'s' if len(owed) != 1 else ''}\n"
+            ]
+            for d in owed:
+                n = f" ({d.classes} class{'es' if d.classes != 1 else ''})" if d.classes else ""
+                lines.append(f"{e(d.student.name)}: {rupees(d.amount)}{n}")
+            buttons = [[(d.student.name, f"s:{d.student.id}")] for d in owed[:20]]
+        self.tg.send(chat_id, "\n".join(lines) + "\n\nTap a name for a WhatsApp reminder.", buttons)
+
+    def _paid_command(self, chat_id: str, arg: str) -> None:
+        words = arg.split()
+        amount = fees.parse_amount(words[-1]) if words else None
+        name = " ".join(words[:-1] if amount else words)
+        if not name:
+            self.tg.send(chat_id, "Who paid, and how much? e.g. <code>/paid Riya 2000</code>")
+            return
+        with session(self.engine) as s:
+            found = [(x.id, x.name, x.grade) for x in students.find(s, name)]
+        if not found:
+            self.tg.send(chat_id, f"No student called “{e(name)}”. /students to see everyone.")
+        elif len(found) > 1:
+            amt = amount or 0
+            self.tg.send(
+                chat_id,
+                "Which one?",
+                [[(n + (f" ({g})" if g else ""), f"pp:{i.hex}:{amt}")] for i, n, g in found],
+            )
+        elif amount:
+            self._pay_confirm(chat_id, found[0][0].hex, amount)
+        else:
+            self._pay_ask(chat_id, found[0][0].hex)
+
+    def _pay_ask(self, chat_id: str, key: str) -> None:
+        with session(self.engine) as s:
+            st = students.get(s, uuid.UUID(hex=key))
+            self._set(s, chat_id, f"payamt:{key}", {})
+            name = st.name
+        self.tg.send(chat_id, f"How much did {e(name)} pay, in ₹? (/cancel to stop)")
+
+    def _pay_amount(self, chat_id: str, key: str, text: str) -> None:
+        amount = fees.parse_amount(text)
+        if amount is None:
+            self.tg.send(chat_id, "Just the number of rupees, e.g. 2000.")
+            return
+        self._pay_confirm(chat_id, key, amount)
+
+    def _pay_confirm(self, chat_id: str, key: str, amount: int) -> None:
+        with session(self.engine) as s:
+            st = students.get(s, uuid.UUID(hex=key))
+            self._set(s, chat_id, f"pay:{key}", {"amount": amount})
+            name = st.name
+        self.tg.send(
+            chat_id,
+            f"Record <b>{rupees(amount)}</b> from {e(name)}, paid today?",
+            [[("✅ Save", f"ps:{key}"), ("✖ Cancel", "pay:cancel")]],
+        )
+
+    def _pay_tap(self, chat_id: str, data: str, message_id: int | None) -> None:
+        if data == "pay:cancel":
+            self._clear(chat_id)
+            self.tg.send(chat_id, "Cancelled. Nothing was saved.")
+            return
+        kind, key, *rest = data.split(":")
+        if kind == "pr":
+            self._pay_ask(chat_id, key)
+            return
+        if kind == "pp":
+            amount = int(rest[0]) if rest and rest[0].isdigit() else 0
+            if amount:
+                self._pay_confirm(chat_id, key, amount)
+            else:
+                self._pay_ask(chat_id, key)
+            return
+        with session(self.engine) as s:  # ps: save, once
+            state = self._state(s, chat_id)
+            if state.step != f"pay:{key}":
+                self.tg.send(chat_id, "That was already handled.")
+                return
+            amount = int(state.data["amount"])
+            st = students.get(s, uuid.UUID(hex=key))
+            fees.record(s, st.id, amount, notes._today())
+            self._set(s, chat_id, "idle", {})
+            due = students.card(s, st).due
+            name = st.name
+        left = (
+            f"{rupees(due)} still due"
+            if due > 0
+            else f"{rupees(-due)} paid ahead"
+            if due < 0
+            else "all paid up"
+        )
+        if message_id:
+            self.tg.edit(chat_id, message_id, f"Record {rupees(amount)} from {e(name)}")
+        self.tg.send(chat_id, f"✅ {rupees(amount)} from {e(name)} recorded: {left}.")
 
     # ----- class notes ----------------------------------------------------------------
     def _voice(self, chat_id: str, file_id: str, mime: str) -> None:
@@ -471,11 +597,15 @@ class Bot:
         if action == "drop":
             self.tg.send(chat_id, "🗑 Discarded. Nothing was saved.")
             return
-        parts = [f"{counts['present']} present", f"{counts['absent']} absent"]
+        parts = []
+        if counts["present"] or counts["absent"]:
+            parts += [f"{counts['present']} present", f"{counts['absent']} absent"]
         if counts["marks"]:
             parts.append(f"{counts['marks']} mark{'s' if counts['marks'] != 1 else ''}")
         if counts["next"]:
             parts.append(f"next class for {counts['next']}")
+        if counts["paid"]:
+            parts.append(f"{rupees(counts['paid'])} received")
         self.tg.send(chat_id, "✅ Saved: " + ", ".join(parts) + ".")
 
     def _fix(

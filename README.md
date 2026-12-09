@@ -8,7 +8,7 @@ automatically: parent messages are WhatsApp drafts she sends herself.
 ## Build steps
 1. ✅ Foundation: database, bot, `/add`, `/students`, `/s name`
 2. ✅ Voice (or typed) notes → attendance, marks, next class → ✅ Save / ✏️ Fix
-3. Fees (per class, attended classes only) and payments, morning message, parent drafts
+3. ✅ Fees and payments (`/paid`, `/fees`, voice), 8 am message, WhatsApp drafts to parents
 4. Next.js dashboard (her own login)
 5. Monthly summary per student, export
 
