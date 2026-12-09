@@ -1,5 +1,6 @@
 """The web server: Telegram's webhook, a health check, and (step 4) the dashboard's API."""
 
+import hashlib
 import hmac
 import logging
 from contextlib import asynccontextmanager
@@ -13,6 +14,13 @@ from app.db import get_engine
 from app.telegram import Telegram
 
 log = logging.getLogger("tracker")
+
+
+def webhook_token() -> str | None:
+    """Telegram allows only A-Z a-z 0-9 _ - in a webhook secret; Render's generated value may
+    contain + / =, so a hex digest of it is what Telegram gets and sends back."""
+    secret = get_settings().telegram_webhook_secret
+    return hashlib.sha256(secret.get_secret_value().encode()).hexdigest() if secret else None
 
 
 def _bot() -> Bot:
@@ -30,7 +38,7 @@ async def lifespan(app: FastAPI):
             _bot().tg.call(
                 "setWebhook",
                 url=f"{s.public_base_url.rstrip('/')}/telegram/webhook",
-                secret_token=s.telegram_webhook_secret.get_secret_value(),
+                secret_token=webhook_token(),
                 allowed_updates=["message", "callback_query"],
             )
             log.warning("Telegram webhook set")
@@ -55,10 +63,8 @@ async def webhook(
     background: BackgroundTasks,
     x_telegram_bot_api_secret_token: str = Header(default=""),
 ) -> dict:
-    secret = get_settings().telegram_webhook_secret
-    if secret is None or not hmac.compare_digest(
-        x_telegram_bot_api_secret_token, secret.get_secret_value()
-    ):
+    token = webhook_token()
+    if token is None or not hmac.compare_digest(x_telegram_bot_api_secret_token, token):
         raise HTTPException(status_code=403)
     update = await request.json()
     background.add_task(_handle, update)  # answer Telegram at once; work after
