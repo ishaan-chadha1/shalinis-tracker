@@ -11,9 +11,10 @@ from app.models import Payment, Student
 
 
 def record(s: Session, student_id: uuid.UUID, amount: int, paid_on: date,
-           note_id: uuid.UUID | None = None) -> Payment:  # fmt: skip
+           note_id: uuid.UUID | None = None, note: str | None = None) -> Payment:  # fmt: skip
+    """Adds a payment. Everything is set before it's written: payments are never updated."""
     p = Payment(student_id=student_id, amount=amount, paid_on=paid_on, cancelled=False,
-                note=f"voice:{note_id}" if note_id else None)  # fmt: skip
+                note=f"voice:{note_id}" if note_id else note)  # fmt: skip
     s.add(p)
     s.flush()
     return p

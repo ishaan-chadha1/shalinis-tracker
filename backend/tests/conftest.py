@@ -2,7 +2,7 @@ import base64
 import os
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 os.environ.update(
     DATABASE_URL="sqlite://",
@@ -26,6 +26,16 @@ get_settings.cache_clear()
 def engine(tmp_path):
     eng = create_engine(f"sqlite:///{tmp_path / 't.db'}")
     Base.metadata.create_all(eng)
+    # The same rule as the real database's triggers: history is added to, never changed.
+    with eng.begin() as c:
+        for t in ("lesson", "attendance", "mark", "payment", "next_class"):
+            for op in ("UPDATE", "DELETE"):
+                c.execute(
+                    text(
+                        f"CREATE TRIGGER {t}_no_{op.lower()} BEFORE {op} ON {t} "
+                        f"BEGIN SELECT RAISE(ABORT, '{op} on {t} is not allowed'); END"
+                    )
+                )
     return eng
 
 

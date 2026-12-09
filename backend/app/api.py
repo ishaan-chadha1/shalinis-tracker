@@ -31,8 +31,15 @@ def _today() -> date:
 
 
 def db() -> Iterator[Session]:
+    """One transaction per request. The commit runs after the response is sent, so every route
+    that changes something calls _write() first: a refused change is then an error the
+    dashboard sees, never a silent "saved"."""
     with session() as s:
         yield s
+
+
+def _write(s: Session) -> None:
+    s.flush()
 
 
 def signed_in(authorization: str = Header(default=""), s: Session = Depends(db)) -> str:
@@ -148,6 +155,7 @@ def add_student(body: StudentIn, s: Session = Depends(db), _: str = Depends(sign
                       fee_per_class=body.fee_per_class)  # fmt: skip
     warning = (f"You now have {len(twins) + 1} students called {body.name}. Add a surname to "
                "tell them apart.") if twins else None  # fmt: skip
+    _write(s)
     return {"id": str(st.id), "warning": warning}
 
 
@@ -164,6 +172,7 @@ def edit_student(sid: str, body: StudentPatch, s: Session = Depends(db),
         st.phone_enc, st.phone_hash, st.phone_last4 = _phone(body.phone)
     if st.mode != "batch":
         st.batch = None
+    _write(s)
     return _row(s, st)
 
 
@@ -213,8 +222,10 @@ class PaymentIn(BaseModel):
 def add_payment(sid: str, body: PaymentIn, s: Session = Depends(db),
                 _: str = Depends(signed_in)) -> dict:  # fmt: skip
     st = _student(s, sid)
-    p = fees.record(s, st.id, body.amount, body.paid_on or _today())
-    p.note = (body.note or "").strip() or None
+    p = fees.record(
+        s, st.id, body.amount, body.paid_on or _today(), note=(body.note or "").strip() or None
+    )
+    _write(s)
     return {"id": str(p.id)}
 
 
@@ -233,6 +244,7 @@ def _cancel(s: Session, model, rid: str, extra) -> None:
 @router.post("/payments/{pid}/cancel")
 def cancel_payment(pid: str, s: Session = Depends(db), _: str = Depends(signed_in)) -> dict:
     _cancel(s, Payment, pid, extra=lambda r: {"amount": r.amount, "paid_on": r.paid_on})
+    _write(s)
     return {"ok": True}
 
 
@@ -258,6 +270,7 @@ def add_mark(sid: str, body: MarkIn, s: Session = Depends(db), _: str = Depends(
     )
     s.add(m)
     s.flush()
+    _write(s)
     return {"id": str(m.id)}
 
 
@@ -274,6 +287,7 @@ def cancel_mark(mid: str, s: Session = Depends(db), _: str = Depends(signed_in))
             "label": r.label,
         },
     )
+    _write(s)
     return {"ok": True}
 
 
@@ -290,6 +304,7 @@ def set_next(sid: str, body: NextIn, s: Session = Depends(db), _: str = Depends(
     except ValueError:
         raise HTTPException(422, "Use a time like 17:00.") from None
     s.add(NextClass(student_id=st.id, at=datetime.combine(body.date, t, _tz())))
+    _write(s)
     return {"ok": True}
 
 
@@ -312,6 +327,7 @@ def add_class(body: ClassIn, s: Session = Depends(db), _: str = Depends(signed_i
     for st, status in marked:
         s.add(Attendance(lesson_id=lesson.id, student_id=st.id, status=status,
                          fee=st.fee_per_class if status == "present" else 0))  # fmt: skip
+    _write(s)
     return {"id": str(lesson.id)}
 
 
@@ -338,6 +354,7 @@ def change_attendance(aid: str, body: AttendanceIn, s: Session = Depends(db),
                      replaces_id=row.id)  # fmt: skip
     s.add(new)
     s.flush()
+    _write(s)
     return {"id": str(new.id)}
 
 

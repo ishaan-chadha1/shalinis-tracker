@@ -126,7 +126,8 @@ def test_class_payments_marks_and_corrections(client, engine):
     with session(engine) as s:
         assert len(list(s.scalars(select(Attendance)))) == 3
     # a payment, then remove it
-    client.post(f"/api/v1/students/{riya}/payments", json={"amount": 500, "note": "cash"})
+    r = client.post(f"/api/v1/students/{riya}/payments", json={"amount": 500, "note": "cash"})
+    assert r.status_code == 201
     d = client.get(f"/api/v1/students/{riya}").json()
     assert d["due"] == 0 and d["payments"][0]["note"] == "cash" and d["paid"] == 500
     pid = d["payments"][0]["id"]
@@ -182,3 +183,23 @@ def test_unknown_ids(client):
     assert client.post("/api/v1/payments/nope/cancel").status_code == 404
     assert client.post("/api/v1/attendance/nope", json={"status": "present"}).status_code == 404
     _ = Student
+
+
+def test_a_refused_change_is_an_error_not_a_silent_save(client, engine, monkeypatch):
+    """The commit happens after the response; every change must reach the database first."""
+    sid = add(client)
+
+    def sneaky(s, student_id, amount, paid_on, note_id=None, note=None):
+        p = Payment(student_id=student_id, amount=amount, paid_on=paid_on, cancelled=False)
+        s.add(p)
+        s.flush()
+        p.note = "changed after writing"  # an UPDATE: the database refuses it
+        return p
+
+    monkeypatch.setattr(api.fees, "record", sneaky)
+    quiet = TestClient(app, raise_server_exceptions=False)  # what the dashboard sees
+    quiet.headers["Authorization"] = client.headers["Authorization"]
+    r = quiet.post(f"/api/v1/students/{sid}/payments", json={"amount": 100})
+    assert r.status_code == 500  # not 201 "saved"
+    with session(engine) as s:
+        assert s.scalar(select(Payment)) is None
