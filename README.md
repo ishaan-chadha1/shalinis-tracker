@@ -9,7 +9,9 @@ automatically: parent messages are WhatsApp drafts she sends herself.
 1. ✅ Foundation: database, bot, `/add`, `/students`, `/s name`
 2. ✅ Voice (or typed) notes → attendance, marks, next class → ✅ Save / ✏️ Fix
 3. ✅ Fees and payments (`/paid`, `/fees`, voice), 8 am message, WhatsApp drafts to parents
-4. Next.js dashboard (her own login)
+4. ✅ Next.js dashboard (`dashboard/`): Today, students (add/edit/archive), a student's
+   record with payments, marks, corrections and WhatsApp drafts, record a class, attendance
+   grid, fees
 5. Monthly summary per student, export
 
 ## Rules the code keeps
@@ -32,6 +34,7 @@ automatically: parent messages are WhatsApp drafts she sends herself.
 - Bot on your Mac: `cd backend && python -m app.cli poll` (removes the webhook; the live
   server sets it again when it restarts)
 - Server: `uvicorn app.main:app --app-dir backend --reload`
+- Dashboard login: `cd backend && python -m app.cli set-login` (you type the password)
 
 ## Hosting
 Render (web service, Singapore, `render.yaml`) · Supabase Postgres · Vercel (dashboard).

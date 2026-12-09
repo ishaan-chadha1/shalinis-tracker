@@ -181,3 +181,14 @@ class BotState(Base):
     step: Mapped[str] = mapped_column(String(40), default="idle")
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     updated_at: Mapped[datetime] = _at()
+
+
+class DashboardLogin(Base):
+    """A dashboard sign-in: username and a scrypt password hash. Changing the password signs
+    every device out (tokens carry a fingerprint of the hash)."""
+
+    __tablename__ = "dashboard_login"
+
+    username: Mapped[str] = mapped_column(String(60), primary_key=True)
+    password_hash: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = _at()

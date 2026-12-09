@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
 from sqlalchemy import text
 
-from app import morning
+from app import api, morning
 from app.bot import Bot
 from app.config import get_settings
 from app.db import get_engine
@@ -35,7 +35,8 @@ def _bot() -> Bot:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = get_settings()
-    if s.public_base_url and s.telegram_bot_token and s.telegram_webhook_secret:
+    has_bot = bool(s.telegram_bot_token and s.telegram_bot_token.get_secret_value())
+    if has_bot and s.public_base_url and s.telegram_webhook_secret:
         try:
             _bot().tg.call(
                 "setWebhook",
@@ -46,7 +47,7 @@ async def lifespan(app: FastAPI):
             log.warning("Telegram webhook set")
         except Exception:
             log.exception("could not set the Telegram webhook")
-    task = asyncio.create_task(_clock()) if s.telegram_bot_token else None
+    task = asyncio.create_task(_clock()) if has_bot else None
     yield
     if task:
         task.cancel()
@@ -62,7 +63,10 @@ async def _clock() -> None:
         await asyncio.sleep(60)
 
 
-app = FastAPI(title="Shalini's Tracker", lifespan=lifespan)
+app = FastAPI(
+    title="Shalini's Tracker", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+)
+app.include_router(api.router)
 
 
 @app.get("/health")
