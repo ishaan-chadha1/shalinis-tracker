@@ -20,11 +20,32 @@ from sqlalchemy import (
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import TypeDecorator
 
 from app.db import Base
 
 MODES = ("batch", "one_to_one")
 ATTENDANCE = ("present", "absent")
+
+
+class UTCDateTime(TypeDecorator):
+    """A moment in time: stored as UTC, always read back with its zone (whatever the database
+    or the server's own timezone). A time without a zone is refused."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("a time must carry its timezone")
+        return value.astimezone(UTC)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def _now() -> datetime:
@@ -36,7 +57,7 @@ def _id() -> Mapped[uuid.UUID]:
 
 
 def _at() -> Mapped[datetime]:
-    return mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    return mapped_column(UTCDateTime(), default=_now, nullable=False)
 
 
 class Student(Base):
@@ -133,7 +154,7 @@ class NextClass(Base):
 
     id: Mapped[uuid.UUID] = _id()
     student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("student.id"), index=True)
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    at: Mapped[datetime] = mapped_column(UTCDateTime())
     note_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("voice_note.id"))
     created_at: Mapped[datetime] = _at()
 

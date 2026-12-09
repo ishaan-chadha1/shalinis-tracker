@@ -1,5 +1,6 @@
 """The web server: Telegram's webhook, a health check, and (step 4) the dashboard's API."""
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -8,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
 from sqlalchemy import text
 
+from app import morning
 from app.bot import Bot
 from app.config import get_settings
 from app.db import get_engine
@@ -44,7 +46,20 @@ async def lifespan(app: FastAPI):
             log.warning("Telegram webhook set")
         except Exception:
             log.exception("could not set the Telegram webhook")
+    task = asyncio.create_task(_clock()) if s.telegram_bot_token else None
     yield
+    if task:
+        task.cancel()
+
+
+async def _clock() -> None:
+    """Checks once a minute whether the morning message is due (the server never sleeps)."""
+    while True:
+        try:
+            await asyncio.to_thread(morning.run, _bot().tg)
+        except Exception:
+            log.exception("morning check failed")
+        await asyncio.sleep(60)
 
 
 app = FastAPI(title="Shalini's Tracker", lifespan=lifespan)
