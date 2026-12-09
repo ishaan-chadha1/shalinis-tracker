@@ -106,3 +106,15 @@ def test_lookup_by_first_name_and_unknown(bot):
     assert "<b>Riya Sharma</b>" in bot.tg.last
     say(bot, "/s Zed")
     assert "No student called" in bot.tg.last
+
+
+def test_settings_ignore_pasted_newlines(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h:5432/postgres\n")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc\n")
+    monkeypatch.setenv("TUTOR_TELEGRAM_ID", " 1, 2\n")
+    s = Settings()
+    assert s.database_url.endswith("/postgres")
+    assert s.telegram_bot_token.get_secret_value() == "123:abc"
+    assert s.tutors == {"1", "2"}

@@ -3,7 +3,7 @@ Secrets only ever come from here: never from code or the repository."""
 
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +26,12 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("PUBLIC_BASE_URL", "RENDER_EXTERNAL_URL")
     )
     timezone: str = Field(default="Asia/Kolkata", validation_alias="TIMEZONE")
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _strip(cls, v):
+        """Values pasted into a dashboard often carry a trailing newline or spaces."""
+        return v.strip() if isinstance(v, str) else v
 
     @property
     def tutors(self) -> set[str]:
