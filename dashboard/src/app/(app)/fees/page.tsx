@@ -14,7 +14,7 @@ export default async function FeesPage() {
       <div className="page-head">
         <div>
           <h1>Fees</h1>
-          <p className="sub">Classes attended × each student&apos;s fee, minus what&apos;s been paid.
+          <p className="sub">Classes attended × each student&apos;s fee, plus any old dues, minus what&apos;s been paid.
             Absent classes aren&apos;t charged.</p>
         </div>
       </div>
@@ -37,7 +37,7 @@ export default async function FeesPage() {
                       <span className="name ellipsis" style={{ display: "block" }}>{d.name}</span>
                       <span className="sub small">
                         {d.classes ? `${plural(d.classes, "class", "classes")} × ` : ""}
-                        {rupees(d.fee_per_class)}</span>
+                        {rupees(d.fee_per_class)}{d.classes ? "" : " per class"}</span>
                     </span>
                     <span className="amount bad">{rupees(d.amount)}</span>
                     <span className="sub" aria-hidden>›</span>

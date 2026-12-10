@@ -1,5 +1,7 @@
 import base64
 import os
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -42,6 +44,11 @@ def engine(tmp_path):
 @pytest.fixture
 def bot(engine):
     return Bot(FakeTelegram(), engine)
+
+
+def today():
+    """Today in India, as the app sees it (not the test machine's date)."""
+    return datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
 
 def say(bot, text, user=111):

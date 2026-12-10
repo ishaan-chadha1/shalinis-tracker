@@ -53,7 +53,8 @@ export default async function Student({ params, searchParams }: {
         <div className={`card stat${s.due > 0 ? " due" : ""}`}>
           <span className="label">{s.due < 0 ? "Paid ahead" : "Fees due"}</span>
           <span className="value">{rupees(s.due)}</span>
-          <span className="hint">{rupees(s.charged)} charged · {rupees(s.paid)} paid</span>
+          <span className="hint">{s.opening_due ? `${rupees(s.opening_due)} old dues · ` : ""}
+            {rupees(s.charged)} charged · {rupees(s.paid)} paid</span>
         </div>
         <div className="card stat">
           <span className="label">This month</span>
@@ -173,7 +174,7 @@ export default async function Student({ params, searchParams }: {
 
       <section className="card">
         <details className="more" open={!s.phone && !s.grade}>
-          <summary>✏️ Details: name, fee, class, parent, phone</summary>
+          <summary>✏️ Details: name, fee, class, parent, phone, old dues</summary>
           <div style={{ marginTop: 14 }}>
             <StudentForm action={editStudent.bind(null, s.id)} batches={batches} initial={s} />
           </div>

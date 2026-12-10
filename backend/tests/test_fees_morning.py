@@ -9,6 +9,7 @@ from app import morning, notes, students
 from app.db import session
 from app.models import Attendance, Lesson, NextClass, Payment
 from tests.conftest import say, tap
+from tests.conftest import today as ist_today
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -124,7 +125,7 @@ def test_payment_in_a_voice_note(bot, engine, riya, monkeypatch):
         "understand",
         lambda parts: {
             "transcript": "Riya ki fees mil gayi 1500",
-            "class_date": date.today().isoformat(),
+            "class_date": ist_today().isoformat(),
             "students": [{"name": "Riya Sharma", "attendance": "not_said", "paid_amount": 1500}],
         },
     )
@@ -135,7 +136,7 @@ def test_payment_in_a_voice_note(bot, engine, riya, monkeypatch):
     assert bot.tg.last == "✅ Saved: ₹1,500 received."
     with session(engine) as s:
         assert students.card(s, students.get(s, riya)).due == 0
-        assert s.scalar(select(Lesson).where(Lesson.held_on == date.today())) is None
+        assert s.scalar(select(Lesson).where(Lesson.held_on == ist_today())) is None
 
 
 def test_morning_message_once_a_day(bot, engine, riya):

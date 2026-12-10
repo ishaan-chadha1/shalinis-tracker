@@ -370,6 +370,8 @@ class Bot:
             else "all paid"
         )
         lines.append(f"<b>Fees</b>: {rupees(st.fee_per_class)} per class · {status}")
+        if st.opening_due:
+            lines.append(f"(includes {rupees(st.opening_due)} from before the tracker)")
         if c.next_class:
             at = c.next_class
             if at.tzinfo is None:  # some databases hand back UTC without the zone

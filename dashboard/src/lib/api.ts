@@ -54,6 +54,7 @@ function friendly(errors: { loc?: string[]; msg?: string }[]): string {
   const names: Record<string, string> = {
     name: "Name needs at least 2 letters.",
     fee_per_class: "Fee per class must be a number of rupees.",
+    opening_due: "Old fees due must be a number of rupees.",
     amount: "Amount must be a number of rupees.",
     score: "Score must be a number.",
     out_of: "\"Out of\" must be more than 0.",

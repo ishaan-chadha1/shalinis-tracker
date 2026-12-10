@@ -24,6 +24,7 @@ def add(
     mode: str,
     batch: str | None,
     fee_per_class: int,
+    opening_due: int = 0,
 ) -> Student:
     st = Student(
         name=name.strip(),
@@ -32,6 +33,7 @@ def add(
         mode=mode,
         batch=batch,
         fee_per_class=fee_per_class,
+        opening_due=opening_due,
     )
     if phone:
         st.phone_enc, st.phone_hash, st.phone_last4 = pii.protect(phone)
@@ -79,10 +81,21 @@ class Card:
     paid: int = 0
     marks: list[Mark] = field(default_factory=list)
     next_class: datetime | None = None
+    last_present: date | None = None
+    last_absent: date | None = None
 
     @property
     def due(self) -> int:
-        return self.charged - self.paid
+        return self.student.opening_due + self.charged - self.paid
+
+    @property
+    def due_classes(self) -> int | None:
+        """How many classes the due amount is for, only when that's a whole number of classes
+        (not with old dues or a part payment)."""
+        fee = self.student.fee_per_class
+        if self.student.opening_due or not fee or self.due <= 0 or self.due % fee:
+            return None
+        return self.due // fee
 
 
 def card(s: Session, st: Student, today: date | None = None) -> Card:
@@ -99,6 +112,8 @@ def card(s: Session, st: Student, today: date | None = None) -> Card:
     rows = _live([a for a, _ in att])
     held = {a.id: d for a, d in att}
     for a in rows:
+        key = "last_present" if a.status == "present" else "last_absent"
+        setattr(c, key, max(getattr(c, key) or held[a.id], held[a.id]))
         this_month = (held[a.id].year, held[a.id].month) == (today.year, today.month)
         if a.status == "present":
             c.present += 1

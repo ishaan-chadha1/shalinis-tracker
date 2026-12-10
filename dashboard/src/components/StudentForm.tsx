@@ -8,6 +8,7 @@ import type { FormState, Mode } from "@/lib/types";
 type Initial = {
   name?: string;
   fee_per_class?: number;
+  opening_due?: number;
   grade?: string | null;
   parent_name?: string | null;
   phone?: string | null;
@@ -119,11 +120,20 @@ export function StudentForm({
               placeholder="e.g. 98765 43210" />
             <span className="help">For reminder drafts. Kept encrypted.</span>
           </div>
+          <div className="field">
+            <label htmlFor="opening">Old fees due</label>
+            <div className="prefix">
+              <span>₹</span>
+              <input id="opening" name="opening_due" className="input" inputMode="numeric"
+                autoComplete="off" defaultValue={initial.opening_due || ""} placeholder="0" />
+            </div>
+            <span className="help">Owed from before you started using this tracker.</span>
+          </div>
         </div>
       ) : (
         <button type="button" className="btn ghost sm" style={{ alignSelf: "flex-start",
           paddingLeft: 0, color: "var(--accent)" }} onClick={() => setMore(true)}>
-          + Class, parent&apos;s name and phone (optional)
+          + Class, parent, phone, old fees due (optional)
         </button>
       )}
 

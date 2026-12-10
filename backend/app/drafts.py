@@ -5,12 +5,11 @@ from datetime import UTC, datetime
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import students
 from app.config import get_settings
-from app.models import Attendance, Lesson, Student
+from app.models import Student
 
 SIGN = "Shalini Ma'am"
 
@@ -23,24 +22,18 @@ def _first(st: Student) -> str:
     return st.name.split()[0]
 
 
-def _last_absent(s: Session, st: Student):
-    return s.scalar(
-        select(Lesson.held_on).join(Attendance, Attendance.lesson_id == Lesson.id)
-        .where(Attendance.student_id == st.id, Attendance.status == "absent")
-        .order_by(Lesson.held_on.desc()).limit(1)
-    )  # fmt: skip
-
-
 def texts(s: Session, st: Student) -> list[tuple[str, str]]:
     """(button label, message) for each draft that has something to say."""
     c = students.card(s, st)
     first, out = _first(st), []
     if c.due > 0:
-        n = round(c.due / st.fee_per_class) if st.fee_per_class else None
+        n = c.due_classes
         classes = f" for {n} class{'es' if n != 1 else ''}" if n else ""
         out.append(("💬 Fees reminder", f"{_hello(st)} A gentle reminder that ₹{c.due:,} is "
-                    f"due{classes} of {first}'s maths tuition. Thank you!"))  # fmt: skip
-    if day := _last_absent(s, st):
+                    f"due{classes} of {first}'s maths tuition. Thank you!" if n else
+                    f"{_hello(st)} A gentle reminder that ₹{c.due:,} is due for {first}'s maths "
+                    "tuition. Thank you!"))  # fmt: skip
+    if day := c.last_absent:
         out.append(("💬 Absent", f"{_hello(st)} {first} didn't come to maths class on "
                     f"{day:%A, %-d %B}. I hope all is well."))  # fmt: skip
     if c.marks:

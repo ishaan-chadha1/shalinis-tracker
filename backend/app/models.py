@@ -68,6 +68,7 @@ class Student(Base):
     __table_args__ = (
         CheckConstraint("mode IN ('batch', 'one_to_one')", name="student_mode"),
         CheckConstraint("fee_per_class >= 0", name="student_fee"),
+        CheckConstraint("opening_due >= 0", name="student_opening_due"),
     )
 
     id: Mapped[uuid.UUID] = _id()
@@ -81,6 +82,8 @@ class Student(Base):
     mode: Mapped[str] = mapped_column(String(20), default="one_to_one")
     batch: Mapped[str | None] = mapped_column(String(80))  # e.g. "Mon-Wed-Fri 5pm"
     fee_per_class: Mapped[int] = mapped_column(Integer, default=0)  # ₹
+    # ₹ already owed when the student was added (classes from before the tracker)
+    opening_due: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = _at()
 

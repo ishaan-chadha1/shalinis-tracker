@@ -10,6 +10,7 @@ export type StudentRow = {
   mode: Mode;
   batch: string | null;
   fee_per_class: number;
+  opening_due: number;
   active: boolean;
   due: number;
   present: number;
