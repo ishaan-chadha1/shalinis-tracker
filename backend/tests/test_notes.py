@@ -1,5 +1,3 @@
-from datetime import date
-
 import pytest
 from sqlalchemy import select
 
@@ -7,8 +5,9 @@ from app import notes, students
 from app.db import session
 from app.models import Attendance, Mark, NextClass, VoiceNote
 from tests.conftest import say, tap
+from tests.conftest import today as ist_today
 
-TODAY = date.today().isoformat()
+TODAY = ist_today().isoformat()
 
 
 def voice(bot, user=111, file_id="f1"):

@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +8,8 @@ from app import api, auth
 from app.db import session
 from app.main import app
 from app.models import Attendance, Payment, Student
+from tests.conftest import say
+from tests.conftest import today as ist_today
 
 
 @pytest.fixture
@@ -99,7 +101,7 @@ def test_edit_and_archive(client):
 
 def test_class_payments_marks_and_corrections(client, engine):
     riya, kabir = add(client), add(client, name="Kabir Rao", fee_per_class=400)
-    today = date.today()
+    today = ist_today()
     r = client.post(
         "/api/v1/classes",
         json={"held_on": today.isoformat(), "attendance": {riya: "present", kabir: "absent"}},
@@ -153,7 +155,7 @@ def test_class_payments_marks_and_corrections(client, engine):
 
 def test_attendance_grid_and_overview(client):
     riya, kabir = add(client, phone="9876543210"), add(client, name="Kabir Rao", fee_per_class=400)
-    today = date.today()
+    today = ist_today()
     client.post(
         "/api/v1/classes",
         json={"held_on": today.isoformat(), "attendance": {riya: "present", kabir: "absent"}},
@@ -203,3 +205,54 @@ def test_a_refused_change_is_an_error_not_a_silent_save(client, engine, monkeypa
     assert r.status_code == 500  # not 201 "saved"
     with session(engine) as s:
         assert s.scalar(select(Payment)) is None
+
+
+def test_corrected_absence_is_gone_from_drafts_and_last_class(client):
+    sid = add(client, phone="9876543210")
+    early, late = ist_today() - timedelta(days=3), ist_today() - timedelta(days=1)
+    for d in (early, late):
+        client.post(
+            "/api/v1/classes", json={"held_on": d.isoformat(), "attendance": {sid: "absent"}}
+        )
+
+    def absent():
+        d = client.get(f"/api/v1/students/{sid}").json()
+        return d, [x["text"] for x in d["drafts"] if x["label"] == "Absent"]
+
+    d, texts = absent()
+    assert f"{late:%A, %-d %B}" in texts[0]
+    client.post(f"/api/v1/attendance/{d['classes'][0]['id']}", json={"status": "present"})
+    d, texts = absent()
+    assert f"{early:%A, %-d %B}" in texts[0] and d["last_class"] == late.isoformat()
+    client.post(f"/api/v1/attendance/{d['classes'][1]['id']}", json={"status": "present"})
+    d, texts = absent()
+    assert texts == []
+    # and present corrected to absent no longer counts as the last class
+    client.post(f"/api/v1/attendance/{d['classes'][0]['id']}", json={"status": "absent"})
+    assert absent()[0]["last_class"] == early.isoformat()
+
+
+def test_old_dues_count_everywhere(client, engine, bot):
+    sid = add(client, phone="9876543210", opening_due=1500)
+    client.post(
+        "/api/v1/classes",
+        json={"held_on": ist_today().isoformat(), "attendance": {sid: "present"}},
+    )
+    d = client.get(f"/api/v1/students/{sid}").json()
+    assert d["opening_due"] == 1500 and d["charged"] == 500 and d["due"] == 2000
+    reminder = d["drafts"][0]["text"]
+    assert "₹2,000 is due for Riya's maths tuition" in reminder  # no made-up class count
+    f = client.get("/api/v1/fees").json()
+    assert f["due_total"] == 2000 and f["dues"][0]["classes"] is None
+    assert client.get("/api/v1/overview").json()["due_total"] == 2000
+    say(bot, "/s Riya")
+    assert "₹2,000 due" in bot.tg.last and "includes ₹1,500 from before" in bot.tg.last
+    client.post(f"/api/v1/students/{sid}/payments", json={"amount": 2000})
+    assert client.get("/api/v1/fees").json()["due_total"] == 0
+    # editing something else keeps it; it can be corrected; never negative
+    assert (
+        client.patch(f"/api/v1/students/{sid}", json={"grade": "9"}).json()["opening_due"] == 1500
+    )
+    r = client.patch(f"/api/v1/students/{sid}", json={"opening_due": 0})
+    assert r.json()["due"] == -1500
+    assert client.patch(f"/api/v1/students/{sid}", json={"opening_due": -5}).status_code == 422

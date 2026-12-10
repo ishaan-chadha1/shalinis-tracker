@@ -1,4 +1,5 @@
-"""Payments and what each student owes (present classes x their fee then, minus payments)."""
+"""Payments and what each student owes (present classes x their fee then, plus
+old dues, minus payments)."""
 
 import uuid
 from dataclasses import dataclass
@@ -23,18 +24,15 @@ def record(s: Session, student_id: uuid.UUID, amount: int, paid_on: date,
 @dataclass
 class Due:
     student: Student
-    amount: int  # ₹; negative = paid ahead
-
-    @property
-    def classes(self) -> int | None:
-        fee = self.student.fee_per_class
-        return round(self.amount / fee) if fee else None
+    amount: int  # ₹
+    classes: int | None  # when the amount is exactly that many classes
 
 
 def dues(s: Session) -> list[Due]:
     """Students who owe something, most first."""
-    out = [Due(st, students.card(s, st).due) for st in students.active(s)]
-    return sorted([d for d in out if d.amount > 0], key=lambda d: -d.amount)
+    cards = [students.card(s, st) for st in students.active(s)]
+    out = [Due(c.student, c.due, c.due_classes) for c in cards if c.due > 0]
+    return sorted(out, key=lambda d: -d.amount)
 
 
 def parse_amount(text: str) -> int | None:

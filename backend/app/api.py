@@ -92,6 +92,7 @@ def me(user: str = Depends(signed_in)) -> dict:
 class StudentIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     fee_per_class: int = Field(ge=0, le=100_000)
+    opening_due: int = Field(default=0, ge=0, le=10_000_000)
     grade: str | None = Field(default=None, max_length=40)
     parent_name: str | None = Field(default=None, max_length=120)
     phone: str | None = None
@@ -107,6 +108,7 @@ class StudentIn(BaseModel):
 class StudentPatch(StudentIn):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     fee_per_class: int | None = Field(default=None, ge=0, le=100_000)
+    opening_due: int | None = Field(default=None, ge=0, le=10_000_000)
     mode: Literal["batch", "one_to_one"] | None = None
     active: bool | None = None
 
@@ -122,18 +124,14 @@ def _phone(raw: str | None) -> tuple[bytes | None, str | None, str | None]:
 
 def _row(s: Session, st: Student) -> dict:
     c = students.card(s, st)
-    last = s.scalar(
-        select(Lesson.held_on).join(Attendance, Attendance.lesson_id == Lesson.id)
-        .where(Attendance.student_id == st.id, Attendance.status == "present")
-        .order_by(Lesson.held_on.desc()).limit(1)
-    )  # fmt: skip
     return {
         "id": str(st.id), "name": st.name, "grade": st.grade, "parent_name": st.parent_name,
         "has_phone": st.phone_enc is not None, "phone_last4": st.phone_last4,
         "mode": st.mode, "batch": st.batch, "fee_per_class": st.fee_per_class,
+        "opening_due": st.opening_due,
         "active": st.active, "due": c.due, "present": c.present, "absent": c.absent,
         "month_present": c.month_present, "month_absent": c.month_absent,
-        "last_class": last.isoformat() if last else None,
+        "last_class": c.last_present.isoformat() if c.last_present else None,
         "next_class": _local(c.next_class),
     }  # fmt: skip
 
@@ -152,7 +150,7 @@ def add_student(body: StudentIn, s: Session = Depends(db), _: str = Depends(sign
     st = students.add(s, name=body.name, grade=body.grade, parent_name=body.parent_name,
                       phone=body.phone, mode=body.mode,
                       batch=body.batch if body.mode == "batch" else None,
-                      fee_per_class=body.fee_per_class)  # fmt: skip
+                      fee_per_class=body.fee_per_class, opening_due=body.opening_due)  # fmt: skip
     warning = (f"You now have {len(twins) + 1} students called {body.name}. Add a surname to "
                "tell them apart.") if twins else None  # fmt: skip
     _write(s)
@@ -164,8 +162,17 @@ def edit_student(sid: str, body: StudentPatch, s: Session = Depends(db),
                  _: str = Depends(signed_in)) -> dict:  # fmt: skip
     st = _student(s, sid)
     sent = body.model_fields_set
-    for f in ("name", "grade", "parent_name", "mode", "batch", "fee_per_class", "active"):
-        if f in sent and not (f in ("name", "mode", "fee_per_class", "active")
+    for f in (
+        "name",
+        "grade",
+        "parent_name",
+        "mode",
+        "batch",
+        "fee_per_class",
+        "opening_due",
+        "active",
+    ):
+        if f in sent and not (f in ("name", "mode", "fee_per_class", "opening_due", "active")
                               and getattr(body, f) is None):  # fmt: skip
             setattr(st, f, getattr(body, f))
     if "phone" in sent:

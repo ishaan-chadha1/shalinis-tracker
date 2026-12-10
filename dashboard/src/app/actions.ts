@@ -55,6 +55,7 @@ function studentBody(fd: FormData) {
   return {
     name: text(fd, "name"),
     fee_per_class: num(fd, "fee_per_class"),
+    opening_due: text(fd, "opening_due") ? num(fd, "opening_due") : 0,
     grade: text(fd, "grade"),
     parent_name: text(fd, "parent_name"),
     phone: text(fd, "phone"),
@@ -68,6 +69,8 @@ export async function addStudent(_: FormState, fd: FormData): Promise<FormState>
   if (body.name.length < 2) return { error: "Please type the student's name." };
   if (!Number.isInteger(body.fee_per_class) || body.fee_per_class < 0)
     return { error: "Fee per class must be a number of rupees, e.g. 500." };
+  if (!Number.isInteger(body.opening_due) || body.opening_due < 0)
+    return { error: "Old fees due must be a number of rupees, e.g. 1500." };
   let id: string, warning: string | null;
   try {
     ({ id, warning } = await api<{ id: string; warning: string | null }>("/students", {
@@ -94,6 +97,8 @@ export async function editStudent(id: string, _: FormState, fd: FormData): Promi
   if (body.name.length < 2) return { error: "Please type the student's name." };
   if (!Number.isInteger(body.fee_per_class) || body.fee_per_class < 0)
     return { error: "Fee per class must be a number of rupees, e.g. 500." };
+  if (!Number.isInteger(body.opening_due) || body.opening_due < 0)
+    return { error: "Old fees due must be a number of rupees, e.g. 1500." };
   try {
     await api(`/students/${id}`, { method: "PATCH", body });
   } catch (e) {
